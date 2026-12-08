@@ -16,11 +16,21 @@ export default function ComprobanteModal({ pago, onCerrar }) {
     window.print();
   };
 
+  const MEDIOS = { EFECTIVO: 'Efectivo', YAPE: 'Yape', TRANSFERENCIA: 'Transferencia bancaria' };
+  const medioPago = MEDIOS[pago.medioPago] || 'Efectivo';
+  const montoMora = Number(pago.montoMora || 0);
+  const montoCuotas = pago.montoCuotas != null ? Number(pago.montoCuotas) : Number(pago.monto) - montoMora;
+  const detalle = Array.isArray(pago.detalle) ? pago.detalle : [];
+  const cuotasCubiertas = detalle.filter((d) => Number(d.capital) + Number(d.interes) > 0);
+  const listaCuotas = cuotasCubiertas.map((d) => d.cuotaNumero).join(', ');
+
   const descripcionItem = pago.tipo === 'CANCELACION_ANTICIPADA'
     ? 'Liquidación y cancelación total anticipada de préstamo'
-    : esFactura
-      ? `Intereses por préstamo${pago.cuotaNumero ? ` (Cuota N.° ${pago.cuotaNumero})` : ''}`
-      : `Pago de cuota de préstamo${pago.cuotaNumero ? ` N.° ${pago.cuotaNumero}` : ''}`;
+    : pago.tipo === 'ABONO_PARCIAL'
+      ? `Abono a cuenta de préstamo${listaCuotas ? ` (Cuota N.° ${listaCuotas})` : ''}`
+      : esFactura
+        ? `Intereses por préstamo${listaCuotas || pago.cuotaNumero ? ` (Cuota N.° ${listaCuotas || pago.cuotaNumero})` : ''}`
+        : `Pago de cuota de préstamo${listaCuotas || pago.cuotaNumero ? ` N.° ${listaCuotas || pago.cuotaNumero}` : ''}`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
@@ -136,9 +146,18 @@ export default function ComprobanteModal({ pago, onCerrar }) {
                       )}
                     </td>
                     <td className="py-2 text-end font-bold">
-                      S/ {Number(pago.monto).toFixed(2)}
+                      S/ {montoCuotas.toFixed(2)}
                     </td>
                   </tr>
+                  {montoMora > 0 && (
+                    <tr>
+                      <td className="py-2 text-center font-bold">1</td>
+                      <td className="py-2 px-2">
+                        <div className="font-medium">Interés moratorio (1% diario sobre cuota vencida)</div>
+                      </td>
+                      <td className="py-2 text-end font-bold">S/ {montoMora.toFixed(2)}</td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -167,7 +186,16 @@ export default function ComprobanteModal({ pago, onCerrar }) {
                 <strong>Observaciones:</strong>
               </div>
               <div>Préstamo N.° {codigoPrestamo}</div>
-              <div>Cuota relacionada: N.° {pago.cuotaNumero || '1'}</div>
+              <div>Cuota relacionada: N.° {listaCuotas || pago.cuotaNumero || '1'}</div>
+              <div>
+                Medio de pago: <strong>{medioPago}</strong>
+                {pago.numeroOperacion ? ` · N.° de operación: ${pago.numeroOperacion}` : ''}
+              </div>
+              {pago.tipo === 'ABONO_PARCIAL' && (
+                <div className="text-gray-600">
+                  Pago parcial: la mora del saldo vencido se detiene hasta fin de mes y se vuelve a aplicar desde el mes siguiente.
+                </div>
+              )}
               {pago.saldoRestante !== undefined && pago.saldoRestante !== null && (
                 <div className="text-gray-600">
                   Saldo de capital restante: S/ {Number(pago.saldoRestante).toFixed(2)}

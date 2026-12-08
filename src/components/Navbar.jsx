@@ -151,6 +151,27 @@ export default function Navbar({
               Operaciones de Agencia
             </div>
 
+            {/* Cartera de la agencia */}
+            <button
+              type="button"
+              disabled={!cajaAbierta}
+              onClick={() => cajaAbierta && setVistaActual('cartera')}
+              title={!cajaAbierta ? 'Caja cerrada: debe recepcionar la remesa Hermes para operar' : ''}
+              className={`w-full text-left px-3 py-2.5 rounded-lg text-xs font-medium transition flex items-center justify-between ${
+                !cajaAbierta
+                  ? 'opacity-40 cursor-not-allowed text-white/60'
+                  : vistaActual === 'cartera'
+                  ? 'bg-white/15 text-white font-semibold cursor-pointer shadow-xs'
+                  : 'text-white/80 hover:bg-white/10 hover:text-white cursor-pointer'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <i className="bi bi-list-check text-sm text-[#F1E4D6]"></i>
+                <span>Cartera de la agencia</span>
+              </div>
+              {!cajaAbierta && <i className="bi bi-lock-fill text-xs text-amber-300"></i>}
+            </button>
+
             {/* Consulta de clientes */}
             <button
               type="button"

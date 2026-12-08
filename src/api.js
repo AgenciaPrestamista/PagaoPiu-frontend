@@ -16,6 +16,8 @@ async function request(endpoint, options = {}) {
       ...options.headers,
     },
     credentials: 'include',
+    // El estado (caja, préstamos, etc.) cambia en el servidor: nunca servir respuestas GET desde el caché del navegador
+    cache: 'no-store',
   };
 
   const response = await fetch(`${BASE_URL}${endpoint}`, config);
@@ -64,6 +66,15 @@ export const api = {
   prestamo: {
     obtener: (id) => request(`/prestamo/${id}`),
     listarPorClienteDni: (dni) => request(`/prestamo/cliente/${encodeURIComponent(dni)}`),
+    // Cartera de la agencia: sin filtros devuelve vigentes del mes + morosos de la sucursal del usuario
+    cartera: ({ documento, estado, todasSucursales } = {}) => {
+      const params = new URLSearchParams();
+      if (documento) params.append('documento', documento);
+      if (estado) params.append('estado', estado);
+      if (todasSucursales) params.append('todasSucursales', 'true');
+      const qs = params.toString() ? `?${params.toString()}` : '';
+      return request(`/prestamo/cartera${qs}`);
+    },
     listarRecientes: (sucursalId, estado) => {
       const params = new URLSearchParams();
       if (sucursalId) params.append('sucursalId', sucursalId);
@@ -129,13 +140,22 @@ export const api = {
     },
   },
   pago: {
-    pagarCuota: (prestamoId) =>
+    // datos: { medioPago: 'EFECTIVO' | 'YAPE' | 'TRANSFERENCIA', numeroOperacion }
+    pagarCuota: (prestamoId, datos = {}) =>
       request(`/pago/cuota/${prestamoId}`, {
         method: 'POST',
+        body: JSON.stringify(datos),
       }),
-    cancelarAnticipado: (prestamoId) =>
+    cancelarAnticipado: (prestamoId, datos = {}) =>
       request(`/pago/cancelar/${prestamoId}`, {
         method: 'POST',
+        body: JSON.stringify(datos),
+      }),
+    // datos: { monto, medioPago, numeroOperacion }. Se aplica primero a la mora y luego a las cuotas.
+    abonar: (prestamoId, datos) =>
+      request(`/pago/abono/${prestamoId}`, {
+        method: 'POST',
+        body: JSON.stringify(datos),
       }),
     listarPorPrestamo: (prestamoId) => request(`/pago/prestamo/${prestamoId}`),
     obtener: (id) => request(`/pago/${id}`),

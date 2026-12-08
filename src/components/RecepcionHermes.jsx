@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api';
 
-export default function RecepcionHermes({ usuario, onCajaAbierta, onCajaCerrada, onIrAOperaciones }) {
+export default function RecepcionHermes({ usuario, onCajaAbierta, onCajaCerrada, onEstadoCaja, onIrAOperaciones }) {
   const [estadoCaja, setEstadoCaja] = useState(null);
   const [confirmandoCierre, setConfirmandoCierre] = useState(false);
   const [observacionCierre, setObservacionCierre] = useState('');
@@ -24,6 +24,10 @@ export default function RecepcionHermes({ usuario, onCajaAbierta, onCajaCerrada,
     try {
       const data = await api.caja.obtenerEstado();
       setEstadoCaja(data);
+      // Sincroniza la app con el estado real del servidor (corrige un chequeo inicial fallido)
+      if (onEstadoCaja) {
+        onEstadoCaja(data);
+      }
     } catch (err) {
       console.warn('Error al obtener estado de caja:', err);
     } finally {
@@ -480,6 +484,9 @@ export default function RecepcionHermes({ usuario, onCajaAbierta, onCajaCerrada,
               </p>
               <p className="text-xs text-rose-900">
                 Saldo actual: <strong className="font-mono">{formatoMoneda(estadoCaja?.saldoDisponible)}</strong> · Cobrado hoy: <strong className="font-mono">{formatoMoneda(estadoCaja?.totalCobradoHoy)}</strong>
+              </p>
+              <p className="text-xs text-rose-900">
+                Efectivo en caja: <strong className="font-mono">{formatoMoneda(estadoCaja?.totalEfectivoHoy)}</strong> · Yape: <strong className="font-mono">{formatoMoneda(estadoCaja?.totalYapeHoy)}</strong> · Transferencias: <strong className="font-mono">{formatoMoneda(estadoCaja?.totalTransferenciaHoy)}</strong>
               </p>
               <textarea
                 value={observacionCierre}

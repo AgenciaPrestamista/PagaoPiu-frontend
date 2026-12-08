@@ -2,7 +2,19 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../api';
 import ComprobanteModal from './ComprobanteModal';
 
-export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalleCompleto, onRetomarContrato }) {
+const MEDIOS_PAGO = [
+  { valor: 'EFECTIVO', etiqueta: 'Efectivo', icono: 'bi-cash' },
+  { valor: 'YAPE', etiqueta: 'Yape', icono: 'bi-phone' },
+  { valor: 'TRANSFERENCIA', etiqueta: 'Transferencia', icono: 'bi-bank' },
+];
+
+const ETIQUETA_TIPO_PAGO = {
+  CUOTA: 'Cuota',
+  ABONO_PARCIAL: 'Abono parcial',
+  CANCELACION_ANTICIPADA: 'Liquidación anticipada',
+};
+
+export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalleCompleto, onRetomarContrato, onVolverCartera }) {
   const [criterioBusqueda, setCriterioBusqueda] = useState('');
   const [tipoBusqueda, setTipoBusqueda] = useState('dni'); // 'dni' o 'id'
   const [prestamosEncontrados, setPrestamosEncontrados] = useState([]);
@@ -14,6 +26,11 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
   const [mensajeExito, setMensajeExito] = useState('');
   const [error, setError] = useState('');
   const [alertaReactivacion, setAlertaReactivacion] = useState(false);
+  // Formulario de cobro
+  const [modoPago, setModoPago] = useState('cuota'); // 'cuota' | 'aldia' | 'abono' | 'cancelacion'
+  const [montoAbono, setMontoAbono] = useState('');
+  const [medioPago, setMedioPago] = useState('EFECTIVO');
+  const [numeroOperacion, setNumeroOperacion] = useState('');
 
 
 
@@ -23,6 +40,11 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
       setError('');
       setMensajeExito('');
       setAlertaReactivacion(false);
+      // Cada préstamo empieza con el formulario de cobro limpio
+      setModoPago('cuota');
+      setMontoAbono('');
+      setMedioPago('EFECTIVO');
+      setNumeroOperacion('');
 
       const dataPrestamo = await api.prestamo.obtener(id);
       setPrestamoSeleccionado(dataPrestamo);
@@ -79,8 +101,10 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
 
 
 
-  // R10: Cobro secuencial de la cuota pendiente más antigua
-  const handlePagarSiguienteCuota = async () => {
+  // Cobro: cuota siguiente (R10), ponerse al día, abono libre o liquidación anticipada (R12).
+  // El backend aplica el pago primero a la mora y luego a las cuotas en orden.
+  const handleRegistrarPago = async (e) => {
+    if (e) e.preventDefault();
     if (!prestamoSeleccionado) return;
 
     if (prestamoSeleccionado.estado === 'EXTRAJUDICIAL') {
@@ -88,24 +112,53 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
       return;
     }
 
-    const estadoPrevioCliente = prestamoSeleccionado.clienteEstado;
-    const estadoPrevioPrestamo = prestamoSeleccionado.estado;
-
-    if (!window.confirm(`¿Confirmar cobro de la siguiente cuota por S/ ${Number(siguienteCuota.monto).toFixed(2)}?\n\nSucursal de cobro: ${usuario?.sucursalNombre || 'Agencia actual'}`)) {
+    const monto = montoACobrar;
+    if (!(monto > 0)) {
+      setError('Ingrese un monto mayor a cero.');
       return;
     }
+    if (modoActivo === 'abono' && monto > Number(prestamoSeleccionado.montoCancelacion || 0)) {
+      setError(`El monto excede la deuda total del préstamo (S/ ${Number(prestamoSeleccionado.montoCancelacion).toFixed(2)}).`);
+      return;
+    }
+    if (medioPago !== 'EFECTIVO' && !numeroOperacion.trim()) {
+      setError(`Para pagos por ${medioPago === 'YAPE' ? 'Yape' : 'transferencia'} ingrese el número de operación.`);
+      return;
+    }
+
+    const medioTexto = MEDIOS_PAGO.find((m) => m.valor === medioPago)?.etiqueta;
+    const detalleMora = moraPendiente > 0 ? `
+Incluye mora: S/ ${moraPendiente.toFixed(2)} (se cobra primero)` : '';
+    if (!window.confirm(`¿Confirmar ${tituloModo.toLowerCase()} por S/ ${monto.toFixed(2)}?
+
+Medio de pago: ${medioTexto}${numeroOperacion.trim() ? ` (Op. ${numeroOperacion.trim()})` : ''}${detalleMora}
+Sucursal de cobro: ${usuario?.sucursalNombre || 'Agencia actual'}`)) {
+      return;
+    }
+
+    const estadoPrevioCliente = prestamoSeleccionado.clienteEstado;
+    const estadoPrevioPrestamo = prestamoSeleccionado.estado;
+    const datos = { medioPago, numeroOperacion: numeroOperacion.trim() || null };
 
     setError('');
     setMensajeExito('');
     setProcesandoPago(true);
 
     try {
-      const pago = await api.pago.pagarCuota(prestamoSeleccionado.id);
+      let pago;
+      if (modoActivo === 'cuota') {
+        pago = await api.pago.pagarCuota(prestamoSeleccionado.id, datos);
+      } else if (modoActivo === 'cancelacion') {
+        pago = await api.pago.cancelarAnticipado(prestamoSeleccionado.id, datos);
+      } else {
+        pago = await api.pago.abonar(prestamoSeleccionado.id, { ...datos, monto: Number(monto.toFixed(2)) });
+      }
+
       setMensajeExito(
-        `Comprobante ${pago.numeroComprobante || '#' + pago.id} emitido con éxito. Monto cobrado: S/ ${Number(pago.monto).toFixed(2)} en Agencia ${pago.sucursalNombre} por el asesor ${pago.asesorNombre}.`
+        `Comprobante ${pago.numeroComprobante || '#' + pago.id} emitido. Monto cobrado: S/ ${Number(pago.monto).toFixed(2)} (${medioTexto})` +
+        (Number(pago.montoMora) > 0 ? `, de los cuales S/ ${Number(pago.montoMora).toFixed(2)} corresponden a mora` : '') + '.'
       );
 
-      // Mostrar modal de comprobante inmediatamente
       setComprobanteSeleccionado({
         ...pago,
         clienteNombre: prestamoSeleccionado.clienteNombre,
@@ -113,62 +166,29 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
         prestamoId: prestamoSeleccionado.id,
       });
 
-      // Recargar datos actualizados
+      // El pago ya quedó registrado: el formulario se limpia aunque falle la recarga, para evitar un doble cobro
+      setMontoAbono('');
+      setNumeroOperacion('');
+      setModoPago('cuota');
+    } catch (err) {
+      setError(err.message || 'No fue posible registrar el pago');
+      setProcesandoPago(false);
+      return;
+    }
+
+    try {
       const prestamoActualizado = await api.prestamo.obtener(prestamoSeleccionado.id);
       const pagosActualizados = await api.pago.listarPorPrestamo(prestamoSeleccionado.id);
       setPrestamoSeleccionado(prestamoActualizado);
       setPagos(pagosActualizados || []);
 
-      // Notificar si hubo reversión de moroso a activo
       if ((estadoPrevioPrestamo === 'MOROSO' || estadoPrevioCliente === 'MOROSO') &&
           prestamoActualizado.estado === 'VIGENTE' &&
           prestamoActualizado.clienteEstado === 'ACTIVO') {
         setAlertaReactivacion(true);
       }
-    } catch (err) {
-      setError(err.message || 'No fue posible registrar el pago');
-    } finally {
-      setProcesandoPago(false);
-    }
-  };
-
-  // R12: Liquidación total anticipada de todas las cuotas pendientes
-  const handleCancelarAnticipado = async () => {
-    if (!prestamoSeleccionado) return;
-
-    if (prestamoSeleccionado.estado === 'EXTRAJUDICIAL') {
-      setError('Operación denegada: El crédito está en cobranza EXTRAJUDICIAL y no admite cancelación en ventanilla.');
-      return;
-    }
-
-    if (!window.confirm(`¿Confirmar la CANCELACIÓN ANTICIPADA TOTAL del préstamo #${prestamoSeleccionado.id}?\n\nMonto total a liquidar: S/ ${totalPendienteCancelar.toFixed(2)}\nSucursal recaudadora: ${usuario?.sucursalNombre || 'Agencia actual'}`)) {
-      return;
-    }
-
-    setError('');
-    setMensajeExito('');
-    setProcesandoPago(true);
-
-    try {
-      const pago = await api.pago.cancelarAnticipado(prestamoSeleccionado.id);
-      setMensajeExito(
-        `Cancelación anticipada procesada con éxito. Comprobante ${pago.numeroComprobante || '#' + pago.id}. Monto total liquidado: S/ ${Number(pago.monto).toFixed(2)}.`
-      );
-
-      // Mostrar modal de comprobante
-      setComprobanteSeleccionado({
-        ...pago,
-        clienteNombre: prestamoSeleccionado.clienteNombre,
-        clienteDocumento: prestamoSeleccionado.clienteDni,
-        prestamoId: prestamoSeleccionado.id,
-      });
-
-      const prestamoActualizado = await api.prestamo.obtener(prestamoSeleccionado.id);
-      const pagosActualizados = await api.pago.listarPorPrestamo(prestamoSeleccionado.id);
-      setPrestamoSeleccionado(prestamoActualizado);
-      setPagos(pagosActualizados || []);
-    } catch (err) {
-      setError(err.message || 'Error al procesar la cancelación anticipada');
+    } catch {
+      setError('El pago se registró correctamente, pero no se pudo actualizar la pantalla. Vuelva a abrir el préstamo antes de realizar otro cobro.');
     } finally {
       setProcesandoPago(false);
     }
@@ -178,13 +198,38 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
   const cuotasPendientes = cuotas.filter((c) => c.estado === 'PENDIENTE');
   const cuotasPagadas = cuotas.filter((c) => c.estado === 'PAGADA');
   const siguienteCuota = cuotasPendientes.length > 0 ? cuotasPendientes[0] : null;
-  const totalPendienteCancelar = cuotasPendientes.reduce((acc, c) => acc + Number(c.monto), 0);
+  // Montos calculados por el backend a la fecha de hoy (incluyen la mora del 1% diario)
+  const totalPendienteCancelar = Number(
+    prestamoSeleccionado?.montoCancelacion ??
+    cuotasPendientes.reduce((acc, c) => acc + Number(c.saldoCuota ?? c.monto), 0)
+  );
+  const moraPendiente = Number(prestamoSeleccionado?.moraPendiente || 0);
+  const montoSiguienteCuota = Number(prestamoSeleccionado?.montoSiguienteCuota ?? siguienteCuota?.monto ?? 0);
+  const montoParaAlDia = Number(prestamoSeleccionado?.montoParaAlDia || 0);
+  // Si la opción elegida ya no aplica (p. ej. ya no hay deuda vencida), se vuelve a "cuota"
+  const opcionVisible =
+    modoPago === 'abono' ||
+    (modoPago === 'cuota' && Boolean(siguienteCuota)) ||
+    (modoPago === 'aldia' && montoParaAlDia > 0 && montoParaAlDia !== montoSiguienteCuota) ||
+    (modoPago === 'cancelacion' && cuotasPendientes.length > 0);
+  const modoActivo = opcionVisible ? modoPago : 'cuota';
+  const montoACobrar =
+    modoActivo === 'cuota' ? montoSiguienteCuota :
+    modoActivo === 'aldia' ? montoParaAlDia :
+    modoActivo === 'cancelacion' ? totalPendienteCancelar :
+    Number(montoAbono || 0);
+  const tituloModo =
+    modoActivo === 'cuota' ? `Cobro de la cuota N° ${siguienteCuota?.numero ?? ''}` :
+    modoActivo === 'aldia' ? 'Cobro para ponerse al día' :
+    modoActivo === 'cancelacion' ? 'Liquidación total anticipada' :
+    'Abono parcial';
   const esCancelado = prestamoSeleccionado?.estado === 'CANCELADO';
   const esExtrajudicial = prestamoSeleccionado?.estado === 'EXTRAJUDICIAL';
   const esMoroso = prestamoSeleccionado?.estado === 'MOROSO';
 
   // Fecha actual para verificar cuotas vencidas
-  const hoyStr = new Date().toISOString().split('T')[0];
+  // Fecha local (YYYY-MM-DD): toISOString() usa UTC y en Perú adelanta el día después de las 19:00
+  const hoyStr = new Date().toLocaleDateString('en-CA');
 
   return (
     <div className="max-w-5xl mx-auto px-6 py-8">
@@ -198,10 +243,21 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
             Cobranza y pagos de préstamos
           </h1>
           <p className="text-xs text-[#6E625B] mt-0.5">
-            Cobro secuencial de cuotas (R10), recaudación intersucursales (R11) y liquidación anticipada (R12).
+            Cobro de cuotas con mora (1% diario), abonos parciales, liquidación anticipada y medios de pago: efectivo, Yape o transferencia.
           </p>
         </div>
 
+        <div className="flex items-center gap-2">
+        {onVolverCartera && (
+          <button
+            type="button"
+            onClick={onVolverCartera}
+            className="h-8 px-3 text-xs font-semibold rounded-lg border border-[#E3D3C2] bg-white text-[#2A2220] hover:bg-[#FBF6F0] transition cursor-pointer inline-flex items-center gap-1.5"
+          >
+            <i className="bi bi-arrow-left"></i>
+            Cartera de la agencia
+          </button>
+        )}
         {usuario?.sucursalNombre && (
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#E3D3C2] bg-white text-xs">
             <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
@@ -209,6 +265,7 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
             <span className="font-semibold text-[#2A2220]">Agencia {usuario.sucursalNombre}</span>
           </div>
         )}
+        </div>
       </div>
 
 
@@ -270,14 +327,14 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
         </form>
 
         {error && (
-          <div className="mt-3.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
+          <div role="alert" className="mt-3.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
             <i className="bi bi-exclamation-circle-fill text-rose-600 shrink-0"></i>
             <span>{error}</span>
           </div>
         )}
 
         {mensajeExito && (
-          <div className="mt-3.5 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+          <div role="status" className="mt-3.5 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
             <i className="bi bi-check-circle-fill text-emerald-600 shrink-0"></i>
             <span>{mensajeExito}</span>
           </div>
@@ -396,7 +453,7 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
               </div>
 
               <div>
-                <span className="text-[#6E625B] block text-[11px]">Saldo pendiente total</span>
+                <span className="text-[#6E625B] block text-[11px]">Deuda total (incluye mora)</span>
                 <span className="font-bold text-[#9C4A2B] font-mono text-sm">
                   S/ {totalPendienteCancelar.toFixed(2)}
                 </span>
@@ -459,43 +516,156 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
                 </p>
               </div>
             ) : (
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
-                {siguienteCuota && (
-                  <button
-                    type="button"
-                    onClick={handlePagarSiguienteCuota}
-                    disabled={procesandoPago}
-                    className="h-11 px-5 text-xs font-bold rounded-lg bg-[#9C4A2B] text-white hover:bg-[#823B20] transition disabled:opacity-50 cursor-pointer shadow-xs flex items-center justify-center gap-2"
-                  >
-                    <span>Cobrar cuota N° {siguienteCuota.numero}</span>
-                    <span className="font-mono bg-[#823B20] px-2 py-0.5 rounded text-[11px]">
-                      S/ {Number(siguienteCuota.monto).toFixed(2)}
+              <form onSubmit={handleRegistrarPago} className="space-y-4 pt-1">
+                {/* Resumen de deuda a hoy */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className={`rounded-lg border p-3 ${moraPendiente > 0 ? 'border-red-200 bg-red-50' : 'border-[#E3D3C2] bg-[#FBF6F0]'}`}>
+                    <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#6E625B]">Mora a hoy</span>
+                    <span className={`font-mono font-bold text-sm ${moraPendiente > 0 ? 'text-red-700' : 'text-[#2A2220]'}`}>S/ {moraPendiente.toFixed(2)}</span>
+                    <span className="block text-[10px] text-[#6E625B]">
+                      {(Number(prestamoSeleccionado.tasaMoraDiaria || 0.01) * 100).toFixed(0)}% diario sobre cuota vencida
                     </span>
-                  </button>
+                  </div>
+                  <div className="rounded-lg border border-[#E3D3C2] bg-[#FBF6F0] p-3">
+                    <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#6E625B]">Cuotas vencidas</span>
+                    <span className="font-mono font-bold text-sm text-[#2A2220]">S/ {Number(prestamoSeleccionado.deudaVencida || 0).toFixed(2)}</span>
+                    <span className="block text-[10px] text-[#6E625B]">{prestamoSeleccionado.cuotasVencidas || 0} cuota(s)</span>
+                  </div>
+                  <div className="rounded-lg border border-[#E3D3C2] bg-[#FBF6F0] p-3">
+                    <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#6E625B]">Para ponerse al día</span>
+                    <span className="font-mono font-bold text-sm text-[#2A2220]">S/ {montoParaAlDia.toFixed(2)}</span>
+                    <span className="block text-[10px] text-[#6E625B]">Mora + cuotas vencidas</span>
+                  </div>
+                  <div className="rounded-lg border border-[#E3D3C2] bg-[#FBF6F0] p-3">
+                    <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#6E625B]">Deuda total</span>
+                    <span className="font-mono font-bold text-sm text-[#9C4A2B]">S/ {totalPendienteCancelar.toFixed(2)}</span>
+                    <span className="block text-[10px] text-[#6E625B]">Cancela el préstamo</span>
+                  </div>
+                </div>
+
+                {prestamoSeleccionado.moraSuspendidaHasta && prestamoSeleccionado.moraSuspendidaHasta >= hoyStr && (
+                  <div className="p-2.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] text-sky-800 flex items-center gap-2">
+                    <i className="bi bi-pause-circle-fill shrink-0"></i>
+                    <span>
+                      El cliente realizó un abono este mes: la mora está detenida hasta el {prestamoSeleccionado.moraSuspendidaHasta.split('-').reverse().join('/')} y se vuelve a aplicar sobre el saldo desde el mes siguiente.
+                    </span>
+                  </div>
                 )}
 
-                {cuotasPendientes.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleCancelarAnticipado}
-                    disabled={procesandoPago}
-                    className="h-11 px-5 text-xs font-semibold rounded-lg border border-[#E3D3C2] bg-white text-[#2A2220] hover:bg-[#FBF6F0] transition disabled:opacity-50 cursor-pointer shadow-xs flex items-center justify-center gap-2"
-                  >
-                    <span>Liquidación total anticipada</span>
-                    <span className="font-mono text-[#6E625B] bg-[#FBF6F0] px-2 py-0.5 rounded text-[11px]">
-                      S/ {totalPendienteCancelar.toFixed(2)}
-                    </span>
-                  </button>
-                )}
+                {/* Tipo de cobro */}
+                <fieldset>
+                  <legend className="text-[11px] font-semibold uppercase tracking-wider text-[#6E625B] mb-2">Qué desea cobrar</legend>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    {[
+                      { valor: 'cuota', titulo: `Cuota N° ${siguienteCuota?.numero ?? '—'}`, monto: montoSiguienteCuota, visible: Boolean(siguienteCuota) },
+                      { valor: 'aldia', titulo: 'Ponerse al día', monto: montoParaAlDia, visible: montoParaAlDia > 0 && montoParaAlDia !== montoSiguienteCuota },
+                      { valor: 'abono', titulo: 'Abono parcial', monto: null, visible: true },
+                      { valor: 'cancelacion', titulo: 'Liquidación total', monto: totalPendienteCancelar, visible: cuotasPendientes.length > 0 },
+                    ].filter((o) => o.visible).map((o) => (
+                      <label
+                        key={o.valor}
+                        className={`cursor-pointer rounded-lg border p-3 text-xs transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#752F17] ${
+                          modoActivo === o.valor ? 'border-[#9C4A2B] bg-[#FFF4E6] ring-1 ring-[#9C4A2B]' : 'border-[#E3D3C2] bg-white hover:bg-[#FBF6F0]'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="modoPago"
+                          value={o.valor}
+                          checked={modoActivo === o.valor}
+                          onChange={() => setModoPago(o.valor)}
+                          className="sr-only"
+                        />
+                        <span className="block font-semibold text-[#2A2220]">{o.titulo}</span>
+                        <span className="block font-mono text-[#6E625B] mt-0.5">
+                          {o.monto != null ? `S/ ${Number(o.monto).toFixed(2)}` : 'Monto libre'}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
 
-                <div className="text-xs text-[#6E625B] sm:ml-auto">
-                  {esMoroso && (
-                    <span className="text-amber-700 font-semibold">
-                      Préstamo con cuota vencida. Cobrar la cuota regularizará la mora.
-                    </span>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                  {modoActivo === 'abono' && (
+                    <label className="block text-xs">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E625B] mb-1">Monto del abono (S/)</span>
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        max={totalPendienteCancelar.toFixed(2)}
+                        required
+                        value={montoAbono}
+                        onChange={(e) => setMontoAbono(e.target.value)}
+                        placeholder="0.00"
+                        className="w-full h-10 px-3 text-xs rounded-lg border border-stone-300 bg-white font-mono focus:outline-none focus:border-[#752F17]"
+                      />
+                    </label>
+                  )}
+
+                  <fieldset className="text-xs">
+                    <legend className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E625B] mb-1">Medio de pago</legend>
+                    <div className="flex rounded-lg border border-[#E3D3C2] p-0.5 bg-[#FBF6F0]">
+                      {MEDIOS_PAGO.map((m) => (
+                        <label
+                          key={m.valor}
+                          className={`flex-1 h-9 inline-flex items-center justify-center gap-1.5 rounded-md cursor-pointer transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#752F17] ${
+                            medioPago === m.valor ? 'bg-white text-[#2A2220] font-semibold shadow-xs' : 'text-[#6E625B]'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="medioPago"
+                            value={m.valor}
+                            checked={medioPago === m.valor}
+                            onChange={() => setMedioPago(m.valor)}
+                            className="sr-only"
+                          />
+                          <i className={`bi ${m.icono}`}></i>
+                          {m.etiqueta}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+
+                  {medioPago !== 'EFECTIVO' && (
+                    <label className="block text-xs">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#6E625B] mb-1">N° de operación</span>
+                      <input
+                        type="text"
+                        maxLength={50}
+                        required
+                        value={numeroOperacion}
+                        onChange={(e) => setNumeroOperacion(e.target.value)}
+                        placeholder={medioPago === 'YAPE' ? 'Código de operación Yape' : 'N° de operación bancaria'}
+                        className="w-full h-10 px-3 text-xs rounded-lg border border-stone-300 bg-white font-mono focus:outline-none focus:border-[#752F17]"
+                      />
+                    </label>
                   )}
                 </div>
-              </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                  <button
+                    type="submit"
+                    disabled={procesandoPago || !(montoACobrar > 0)}
+                    className="h-11 px-5 text-xs font-bold rounded-lg bg-[#9C4A2B] text-white hover:bg-[#823B20] transition disabled:opacity-50 cursor-pointer shadow-xs inline-flex items-center justify-center gap-2"
+                  >
+                    {procesandoPago ? (
+                      <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                    ) : (
+                      <i className="bi bi-receipt"></i>
+                    )}
+                    <span>Registrar pago y emitir comprobante</span>
+                    <span className="font-mono bg-[#823B20] px-2 py-0.5 rounded text-[11px]">S/ {montoACobrar.toFixed(2)}</span>
+                  </button>
+                  {error && (
+                    <span role="alert" className="text-[11px] font-semibold text-rose-700">{error}</span>
+                  )}
+                  <span className="text-[11px] text-[#6E625B]">
+                    El pago se aplica primero a la mora y luego a las cuotas, de la más antigua a la más reciente.
+                  </span>
+                </div>
+              </form>
             )}
           </div>
 
@@ -519,6 +689,8 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
                     <th className="py-2.5 px-4 text-end">Interés</th>
                     <th className="py-2.5 px-4 text-end">Cuota fija</th>
                     <th className="py-2.5 px-4 text-end">Saldo capital</th>
+                    <th className="py-2.5 px-4 text-end">Pagado</th>
+                    <th className="py-2.5 px-4 text-end">Mora</th>
                     <th className="py-2.5 px-4 text-center">Estado</th>
                     <th className="py-2.5 px-4 text-center">Recibo</th>
                   </tr>
@@ -560,13 +732,19 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
                         <td className="py-2 px-4 text-end font-mono text-[#6E625B]">
                           S/ {Number(c.saldoCapital).toFixed(2)}
                         </td>
+                        <td className="py-2 px-4 text-end font-mono text-[#6E625B]">
+                          {Number(c.montoPagado) > 0 ? `S/ ${Number(c.montoPagado).toFixed(2)}` : '—'}
+                        </td>
+                        <td className={`py-2 px-4 text-end font-mono ${Number(c.moraPendiente) > 0 ? 'text-red-700 font-semibold' : 'text-[#6E625B]'}`}>
+                          {Number(c.moraPendiente) > 0 ? `S/ ${Number(c.moraPendiente).toFixed(2)}` : '—'}
+                        </td>
                         <td className="py-2 px-4 text-center">
                           <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                             c.estado === 'PAGADA' ? 'bg-emerald-100 text-emerald-800' :
                             estaVencida ? 'bg-red-100 text-red-800 animate-pulse' :
                             'bg-amber-50 text-amber-800 border border-amber-200'
                           }`}>
-                            {c.estado === 'PAGADA' ? 'PAGADA' : estaVencida ? 'EN MORA' : 'PENDIENTE'}
+                            {c.estado === 'PAGADA' ? 'PAGADA' : estaVencida ? 'EN MORA' : Number(c.montoPagado) > 0 ? 'PAGO PARCIAL' : 'PENDIENTE'}
                           </span>
                         </td>
                         <td className="py-2 px-4 text-center font-mono text-[11px] text-[#6E625B]">
@@ -595,6 +773,7 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
                       <th className="py-2.5 px-4 text-center">N° Comprobante</th>
                       <th className="py-2.5 px-4">Fecha</th>
                       <th className="py-2.5 px-4">Tipo</th>
+                      <th className="py-2.5 px-4">Medio</th>
                       <th className="py-2.5 px-4 text-end">Monto cobrado</th>
                       <th className="py-2.5 px-4">Agencia recaudadora</th>
                       <th className="py-2.5 px-4">Asesor</th>
@@ -614,11 +793,18 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
                         <td className="py-2 px-4 text-[#6E625B] font-mono">{p.fechaPago}</td>
                         <td className="py-2 px-4">
                           <span className="text-[11px] font-medium text-[#2A2220]">
-                            {p.tipo === 'CANCELACION_ANTICIPADA' ? 'Liquidación anticipada' : 'Cuota ordinaria'}
+                            {ETIQUETA_TIPO_PAGO[p.tipo] || p.tipo}
                           </span>
+                        </td>
+                        <td className="py-2 px-4 text-[#6E625B]">
+                          {MEDIOS_PAGO.find((m) => m.valor === p.medioPago)?.etiqueta || 'Efectivo'}
+                          {p.numeroOperacion && <span className="block font-mono text-[10px]">Op. {p.numeroOperacion}</span>}
                         </td>
                         <td className="py-2 px-4 text-end font-mono font-bold text-[#2A2220]">
                           S/ {Number(p.monto).toFixed(2)}
+                          {Number(p.montoMora) > 0 && (
+                            <span className="block text-[10px] font-normal text-red-700">mora S/ {Number(p.montoMora).toFixed(2)}</span>
+                          )}
                         </td>
                         <td className="py-2 px-4 text-[#6E625B] font-medium">{p.sucursalNombre}</td>
                         <td className="py-2 px-4 text-[#6E625B]">{p.asesorNombre}</td>

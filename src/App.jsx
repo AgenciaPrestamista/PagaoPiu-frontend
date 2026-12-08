@@ -10,6 +10,7 @@ import CobranzaPagos from './components/CobranzaPagos';
 import AdministracionUsuarios from './components/AdministracionUsuarios';
 import RecepcionHermes from './components/RecepcionHermes';
 import CierresCaja from './components/CierresCaja';
+import CarteraPrestamos from './components/CarteraPrestamos';
 
 export default function App() {
   const [usuario, setUsuario] = useState(null);
@@ -33,7 +34,7 @@ export default function App() {
     return () => window.removeEventListener(SESION_EXPIRADA_EVENTO, alExpirarSesion);
   }, []);
 
-  // Vistas: 'buscar', 'registrar', 'cobranza', 'detalle', 'caja', 'panel', 'usuarios'
+  // Vistas: 'cartera', 'buscar', 'registrar', 'cobranza', 'detalle', 'caja', 'panel', 'usuarios'
   const [vistaActual, setVistaActualState] = useState(() => {
     return sessionStorage.getItem('pagaopiu_vista') || 'buscar';
   });
@@ -96,7 +97,7 @@ export default function App() {
             setCajaCerrada(Boolean(estadoCaja?.cerrada));
             if (estadoCaja?.abierta) {
               setCajaAbierta(true);
-              setVistaActualState(vistaGuardada || 'buscar');
+              setVistaActualState(vistaGuardada || 'cartera');
             } else {
               setCajaAbierta(false);
               setVistaActualState('caja');
@@ -131,10 +132,16 @@ export default function App() {
     }
   };
 
+  // Alinea los indicadores de caja con lo que dice el servidor, sin cambiar de vista
+  const sincronizarEstadoCaja = (estado) => {
+    setCajaAbierta(Boolean(estado?.abierta));
+    setCajaCerrada(Boolean(estado?.cerrada));
+  };
+
   const handleCajaAbierta = (nuevoEstado) => {
     setCajaAbierta(true);
-    sessionStorage.setItem('pagaopiu_vista', 'buscar');
-    setVistaActualState('buscar');
+    sessionStorage.setItem('pagaopiu_vista', 'cartera');
+    setVistaActualState('cartera');
   };
 
   const handleIniciarPrestamo = (dni, nombre, fechaNac = '', datosExtra = {}) => {
@@ -221,7 +228,7 @@ export default function App() {
               setCajaCerrada(Boolean(estadoCaja?.cerrada));
               if (estadoCaja?.abierta) {
                 setCajaAbierta(true);
-                setVistaActual('buscar', true);
+                setVistaActual('cartera', true);
               } else {
                 setCajaAbierta(false);
                 setVistaActual('caja', true);
@@ -271,13 +278,24 @@ export default function App() {
           <RecepcionHermes
             usuario={usuario}
             onCajaAbierta={handleCajaAbierta}
+            onEstadoCaja={sincronizarEstadoCaja}
             onIrAOperaciones={() => {
-              sessionStorage.setItem('pagaopiu_vista', 'buscar');
-              setVistaActualState('buscar');
+              sessionStorage.setItem('pagaopiu_vista', 'cartera');
+              setVistaActualState('cartera');
             }}
           />
         ) : (
           <>
+            {vistaActual === 'cartera' && (
+              <CarteraPrestamos
+                usuario={usuario}
+                onCobrar={(id) => {
+                  setPrestamoSeleccionadoId(id);
+                  setVistaActual('cobranza');
+                }}
+              />
+            )}
+
             {vistaActual === 'buscar' && (
               <BuscarCliente
                 onIniciarPrestamo={handleIniciarPrestamo}
@@ -314,6 +332,10 @@ export default function App() {
                   setVistaActual('detalle');
                 }}
                 onRetomarContrato={handleRetomarContrato}
+                onVolverCartera={() => {
+                  setPrestamoSeleccionadoId(null);
+                  setVistaActual('cartera');
+                }}
               />
             )}
 
