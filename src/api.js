@@ -3,16 +3,32 @@ const BASE_URL = envBase ? (envBase.endsWith('/api') ? envBase : `${envBase}/api
 
 export const SESION_EXPIRADA_EVENTO = 'pagaopiu:sesion-expirada';
 
+// El backend exige este header en todo POST/PUT/DELETE de /api (protección CSRF): un sitio ajeno no puede
+// enviarlo sin pasar el preflight CORS, que solo se acepta desde el origen del frontend.
+const CSRF_HEADERS = { 'X-Requested-With': 'XMLHttpRequest' };
+
+// Sesión vencida o perdida (p. ej. el servidor se reinició): avisar a la app para volver al login.
+// /auth/login y /auth/me quedan fuera porque allí un 401 es una respuesta esperada.
+function verificarSesion(response, endpoint) {
+  if (response.status === 401 && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/me')) {
+    window.dispatchEvent(new CustomEvent(SESION_EXPIRADA_EVENTO));
+    throw new Error('Su sesión expiró. Inicie sesión nuevamente.');
+  }
+}
+
 async function request(endpoint, options = {}) {
   const isFormData = options.body instanceof FormData;
-  const defaultHeaders = isFormData ? {} : {
-    'Content-Type': 'application/json',
-  };
+  // Content-Type solo cuando hay cuerpo JSON: en un GET obligaría a un preflight innecesario
+  const contentType = options.body && !isFormData ? { 'Content-Type': 'application/json' } : {};
+
+  const metodo = (options.method || 'GET').toUpperCase();
+  const csrf = metodo === 'GET' || metodo === 'HEAD' ? {} : CSRF_HEADERS;
 
   const config = {
     ...options,
     headers: {
-      ...defaultHeaders,
+      ...csrf,
+      ...contentType,
       ...options.headers,
     },
     credentials: 'include',
@@ -21,13 +37,7 @@ async function request(endpoint, options = {}) {
   };
 
   const response = await fetch(`${BASE_URL}${endpoint}`, config);
-
-  // Sesión vencida o perdida (p. ej. el servidor se reinició): avisar a la app para volver al login.
-  // /auth/login y /auth/me quedan fuera porque allí un 401 es una respuesta esperada.
-  if (response.status === 401 && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/me')) {
-    window.dispatchEvent(new CustomEvent(SESION_EXPIRADA_EVENTO));
-    throw new Error('Su sesión expiró. Inicie sesión nuevamente.');
-  }
+  verificarSesion(response, endpoint);
 
   if (response.status === 204) {
     return null;
@@ -121,6 +131,7 @@ export const api = {
         method: 'GET',
         credentials: 'include',
       });
+      verificarSesion(response, '/contratos/descargar');
       if (!response.ok) {
         const data = await response.json().catch(() => null);
         const errorMsg = (data && data.error) || (data && data.message) || `Error ${response.status}: ${response.statusText}`;
@@ -133,6 +144,7 @@ export const api = {
         method: 'GET',
         credentials: 'include',
       });
+      verificarSesion(response, '/contratos/firma-gerente');
       if (!response.ok) {
         return null;
       }
@@ -140,7 +152,8 @@ export const api = {
     },
   },
   pago: {
-    // datos: { medioPago: 'EFECTIVO' | 'YAPE' | 'TRANSFERENCIA', numeroOperacion }
+    // datos: { medioPago: 'EFECTIVO' | 'YAPE' | 'TRANSFERENCIA', numeroOperacion, deudaEsperada }
+    // deudaEsperada = montoCancelacion que vio el cajero: si la deuda cambió, el backend rechaza el cobro
     pagarCuota: (prestamoId, datos = {}) =>
       request(`/pago/cuota/${prestamoId}`, {
         method: 'POST',

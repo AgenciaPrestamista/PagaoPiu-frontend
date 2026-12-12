@@ -598,7 +598,7 @@ export default function PanelGerente({ usuario, onIrAUsuarios }) {
                             {formatoMoneda(p.capital)}
                           </td>
                           <td className="py-3 px-3 text-end font-mono text-[#1F1B1A]">
-                            {formatoMoneda(p.saldoPendiente || p.capital)}
+                            {formatoMoneda(p.saldoPendiente ?? p.capital)}
                           </td>
                           <td className="py-3 px-3 text-center font-mono text-stone-500">
                             <span className="font-semibold text-[#1F1B1A]">{p.cuotasPagadas || 0}</span> / {p.cuotasTotales || p.plazoMeses}
@@ -775,7 +775,7 @@ export default function PanelGerente({ usuario, onIrAUsuarios }) {
                           ) : (
                             <span
                               className="text-[11px] text-stone-500 hover:text-stone-800 italic cursor-help inline-flex items-center gap-1"
-                              title={`Resolución: ${inc.resolucion || 'Sin texto'} (Cerrada por ${inc.usuarioCierreNombre || 'Gerente'})`}
+                              title={`Resolución: ${inc.resolucion || 'Sin texto'} (Cerrada por ${inc.usuarioCierre || 'Gerente'})`}
                             >
                               <i className="bi bi-info-circle text-[11px]"></i>
                               <span>Ver resolución</span>
@@ -991,7 +991,7 @@ export default function PanelGerente({ usuario, onIrAUsuarios }) {
               </div>
               <div>
                 <span className="text-stone-400 block text-[10px] font-bold uppercase tracking-wider">Saldo Pendiente</span>
-                <span className="font-bold text-[#1F1B1A] text-sm font-mono">{formatoMoneda(prestamoModal.saldoPendiente || prestamoModal.capital)}</span>
+                <span className="font-bold text-[#1F1B1A] text-sm font-mono">{formatoMoneda(prestamoModal.saldoPendiente ?? prestamoModal.capital)}</span>
               </div>
               <div>
                 <span className="text-stone-400 block text-[10px] font-bold uppercase tracking-wider">Plazo</span>

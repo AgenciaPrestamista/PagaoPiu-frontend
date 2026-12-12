@@ -139,7 +139,7 @@ export default function ComprobanteModal({ pago, onCerrar }) {
                     <td className="py-2 text-center font-bold">1</td>
                     <td className="py-2 px-2">
                       <div className="font-medium">{descripcionItem}</div>
-                      {pago.montoCapital && pago.montoInteres && (
+                      {pago.montoCapital != null && pago.montoInteres != null && (
                         <div className="text-[10px] text-gray-600 font-sans mt-0.5">
                           (Amortización Capital: S/ {Number(pago.montoCapital).toFixed(2)} | Interés compensatorio: S/ {Number(pago.montoInteres).toFixed(2)})
                         </div>

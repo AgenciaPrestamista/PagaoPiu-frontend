@@ -1,19 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../api';
 import ContratoImpreso from './ContratoImpreso';
+import { hoyLima, fechaHaceAnios } from '../fechas';
 
 const EDAD_MINIMA = 18;
 const EDAD_MAXIMA = 80;
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 
-const obtenerHoyLima = () => {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Lima',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
-};
+const obtenerHoyLima = hoyLima;
 
 const calcularEdad = (fechaNac) => {
   if (!fechaNac) return null;
@@ -27,17 +21,9 @@ const calcularEdad = (fechaNac) => {
   return edad;
 };
 
-const obtenerFechaMaxima18 = () => {
-  const d = new Date();
-  d.setFullYear(d.getFullYear() - EDAD_MINIMA);
-  return d.toISOString().split('T')[0];
-};
+const obtenerFechaMaxima18 = () => fechaHaceAnios(EDAD_MINIMA);
 
-const obtenerFechaMinima80 = () => {
-  const d = new Date();
-  d.setFullYear(d.getFullYear() - EDAD_MAXIMA);
-  return d.toISOString().split('T')[0];
-};
+const obtenerFechaMinima80 = () => fechaHaceAnios(EDAD_MAXIMA);
 
 export default function RegistrarPrestamo({
   dniInicial,
@@ -67,6 +53,8 @@ export default function RegistrarPrestamo({
   const [dniPresentado, setDniPresentado] = useState('');
   const [validacionPresentado, setValidacionPresentado] = useState({ estado: 'idle', mensaje: '' });
   const validacionSeq = useRef(0);
+  const consultaSeq = useRef(0);
+  const timerNavegacion = useRef(null);
   const [plazoMeses, setPlazoMeses] = useState('');
   const [monto, setMonto] = useState('');
 
@@ -178,8 +166,29 @@ export default function RegistrarPrestamo({
     }
   };
 
+  // Si cambia el documento, los datos consultados del anterior (nombre/razón social, elegibilidad, empresa)
+  // dejan de valer: de lo contrario se enviaría el RUC nuevo con la razón social del RUC anterior.
+  const handleDocumentoChange = (valor) => {
+    if (valor === dni) return;
+    setDni(valor);
+    consultaSeq.current += 1;
+    validacionSeq.current += 1;
+    setValidacionPresentado({ estado: 'idle', mensaje: '' });
+    setNombreCliente('');
+    setEsElegible(true);
+    setMotivoRechazo('');
+    if (tipoDocumento === 'RUC') {
+      setDireccionEmpresa('');
+      setRepresentanteLegal('');
+      setDniRepresentante('');
+      setCargoRepresentante('GERENTE GENERAL');
+      setDniPresentado('');
+    }
+  };
+
   const consultarDocumento = async (docConsultar) => {
     const d = (docConsultar || dni).trim();
+    const seq = ++consultaSeq.current;
     if (tipoDocumento === 'DNI') {
       if (!/^\d{8}$/.test(d)) {
         setError('Ingrese un número de DNI válido de 8 dígitos.');
@@ -196,6 +205,8 @@ export default function RegistrarPrestamo({
     setMotivoRechazo('');
     try {
       const data = await api.cliente.buscar(d);
+      // Una respuesta de una consulta anterior (o de un documento ya cambiado) no debe pisar la actual
+      if (seq !== consultaSeq.current) return;
       setNombreCliente(data.nombreCompleto || data.razonSocial || '');
       if (tipoDocumento === 'RUC') {
         if (data.direccion) setDireccionEmpresa(data.direccion);
@@ -216,6 +227,7 @@ export default function RegistrarPrestamo({
         setError(`Cliente no apto para préstamo: ${data.motivoRechazo}`);
       }
     } catch (err) {
+      if (seq !== consultaSeq.current) return;
       setError(err.message || (tipoDocumento === 'DNI' ? 'Error al consultar RENIEC' : 'Error al consultar empresa'));
       setNombreCliente('');
       setEsElegible(false);
@@ -387,6 +399,18 @@ export default function RegistrarPrestamo({
     }
   };
 
+  // El contrato ya figura como impreso: solo se vuelve a imprimir la copia oculta del paso 3,
+  // sin registrar otra impresión en el backend.
+  const handleReimprimir = () => {
+    document.body.classList.add('imprimiendo-contrato');
+    const cleanup = () => {
+      document.body.classList.remove('imprimiendo-contrato');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+  };
+
   const handleConfirmarCancelar = async () => {
     if (!contrato) return;
     setError('');
@@ -440,16 +464,18 @@ export default function RegistrarPrestamo({
     setProcesando(true);
     try {
       const resultado = await api.contratos.subirFirmado(contrato.id, digitado, archivoFirmado);
-      setExito(`¡Contrato formalizado con éxito! Préstamo #${resultado.id} activado en estado VIGENTE. Hash SHA-256: ${resultado.contratoHash || 'registrado'}`);
-      setTimeout(() => {
+      setExito(`¡Contrato formalizado con éxito! Préstamo #${resultado.id} activado en estado VIGENTE.`);
+      // El botón sigue deshabilitado hasta navegar: un segundo clic volvería a subir el contrato
+      timerNavegacion.current = setTimeout(() => {
         onPrestamoRegistrado(resultado.id);
       }, 1500);
     } catch (err) {
       setError(err.message || 'Error al subir el contrato firmado');
-    } finally {
       setProcesando(false);
     }
   };
+
+  useEffect(() => () => clearTimeout(timerNavegacion.current), []);
 
   return (
     <div className="max-w-4xl mx-auto px-6 py-8">
@@ -579,7 +605,7 @@ export default function RegistrarPrestamo({
                       type="text"
                       maxLength={tipoDocumento === 'DNI' ? 8 : 11}
                       value={dni}
-                      onChange={(e) => setDni(e.target.value.replace(/\D/g, ''))}
+                      onChange={(e) => handleDocumentoChange(e.target.value.replace(/\D/g, ''))}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           e.preventDefault();
@@ -751,8 +777,13 @@ export default function RegistrarPrestamo({
                     min="1"
                     max="60"
                     placeholder="Número de meses (1 a 60)"
+                    step="1"
                     value={plazoMeses}
-                    onChange={(e) => setPlazoMeses(e.target.value)}
+                    // Solo meses enteros (el backend recibe un Integer). Otro plazo invalida la simulación mostrada.
+                    onChange={(e) => {
+                      setPlazoMeses(e.target.value.split(/[.,]/)[0].replace(/\D/g, ''));
+                      setSimulacion(null);
+                    }}
                     required
                     className="w-full h-10 px-3 text-sm rounded-lg border border-[#E3D3C2] bg-white text-[#2A2220] focus:outline-none focus:border-[#9C4A2B] transition"
                   />
@@ -774,6 +805,8 @@ export default function RegistrarPrestamo({
                       value={monto}
                       onChange={(e) => {
                         const val = e.target.value;
+                        // Un cronograma simulado con otro monto ya no corresponde a lo que se va a registrar
+                        setSimulacion(null);
                         if (val === '') {
                           setMonto('');
                           return;
@@ -924,6 +957,11 @@ export default function RegistrarPrestamo({
       {/* PASO 3: Carga de Contrato Firmado                        */}
       {/* ======================================================== */}
       {paso === 3 && contrato && (
+        <div className="solo-impresion">
+          <ContratoImpreso contrato={contrato} />
+        </div>
+      )}
+      {paso === 3 && contrato && (
         <div className="no-print">
           <div className="bg-white rounded-xl border border-[#E3D3C2] p-6 mb-6 shadow-2xs">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-4 border-b border-[#E3D3C2]/60 gap-3 mb-5">
@@ -942,9 +980,7 @@ export default function RegistrarPrestamo({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    window.print();
-                  }}
+                  onClick={handleReimprimir}
                   className="h-9 px-3.5 text-xs font-medium rounded-lg border border-[#E3D3C2] bg-white hover:bg-[#FBF6F0] text-[#2A2220] transition cursor-pointer"
                 >
                   Reimprimir contrato

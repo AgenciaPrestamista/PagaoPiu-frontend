@@ -88,15 +88,21 @@ export default function RecepcionHermes({ usuario, onCajaAbierta, onCajaCerrada,
       setMontoObservado('');
       setMotivo('');
       setMostrarFormAdicional(false);
+    } catch (err) {
+      setError(err.message || 'Error al registrar recepción de Hermes.');
+      setProcesando(false);
+      return;
+    }
 
-      // Actualizar estado de caja y notificar apertura para desbloquear navegación
+    // La remesa ya quedó registrada: si falla solo la recarga del estado no debe parecer que la recepción falló
+    try {
       const nuevoEstado = await api.caja.obtenerEstado();
       setEstadoCaja(nuevoEstado);
       if (onCajaAbierta) {
         onCajaAbierta(nuevoEstado);
       }
-    } catch (err) {
-      setError(err.message || 'Error al registrar recepción de Hermes.');
+    } catch {
+      setError('La recepción se registró, pero no se pudo actualizar el estado de la caja. Recargue la página.');
     } finally {
       setProcesando(false);
     }

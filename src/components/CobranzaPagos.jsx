@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { api } from '../api';
+import { hoyLima } from '../fechas';
 import ComprobanteModal from './ComprobanteModal';
 
 const MEDIOS_PAGO = [
@@ -31,10 +32,12 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
   const [montoAbono, setMontoAbono] = useState('');
   const [medioPago, setMedioPago] = useState('EFECTIVO');
   const [numeroOperacion, setNumeroOperacion] = useState('');
-
+  const cargaSeq = useRef(0);
 
 
   const cargarPrestamoPorId = async (id) => {
+    // Solo la última selección puede pintar la pantalla: una respuesta lenta de otro préstamo se descarta
+    const seq = ++cargaSeq.current;
     try {
       setCargando(true);
       setError('');
@@ -46,16 +49,19 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
       setMedioPago('EFECTIVO');
       setNumeroOperacion('');
 
-      const dataPrestamo = await api.prestamo.obtener(id);
+      const [dataPrestamo, dataPagos] = await Promise.all([
+        api.prestamo.obtener(id),
+        api.pago.listarPorPrestamo(id),
+      ]);
+      if (seq !== cargaSeq.current) return;
       setPrestamoSeleccionado(dataPrestamo);
-
-      const dataPagos = await api.pago.listarPorPrestamo(id);
       setPagos(dataPagos || []);
     } catch (err) {
+      if (seq !== cargaSeq.current) return;
       setError(err.message || 'No fue posible cargar el préstamo');
       setPrestamoSeleccionado(null);
     } finally {
-      setCargando(false);
+      if (seq === cargaSeq.current) setCargando(false);
     }
   };
 
@@ -79,8 +85,20 @@ export default function CobranzaPagos({ usuario, prestamoInicialId, onVerDetalle
     setPrestamosEncontrados([]);
     setPrestamoSeleccionado(null);
 
+    // Validar según el tipo elegido: un DNI incompleto no debe tratarse como ID de préstamo
+    if (tipoBusqueda === 'id' && !/^\d+$/.test(query)) {
+      setError('El ID de préstamo debe ser un número.');
+      setCargando(false);
+      return;
+    }
+    if (tipoBusqueda !== 'id' && !/^(\d{8}|\d{11})$/.test(query)) {
+      setError('Ingrese un DNI de 8 dígitos o un RUC de 11 dígitos.');
+      setCargando(false);
+      return;
+    }
+
     try {
-      if (tipoBusqueda === 'id' || (/^\d+$/.test(query) && query.length < 8)) {
+      if (tipoBusqueda === 'id') {
         await cargarPrestamoPorId(Number(query));
       } else {
         const prestamos = await api.prestamo.listarPorClienteDni(query);
@@ -138,7 +156,13 @@ Sucursal de cobro: ${usuario?.sucursalNombre || 'Agencia actual'}`)) {
 
     const estadoPrevioCliente = prestamoSeleccionado.clienteEstado;
     const estadoPrevioPrestamo = prestamoSeleccionado.estado;
-    const datos = { medioPago, numeroOperacion: numeroOperacion.trim() || null };
+    // Deuda total que el cajero tiene en pantalla: si cambió (mora de un nuevo día, o un cobro que ya se
+    // registró por un doble envío o un reintento), el backend rechaza el cobro en vez de cobrar otro monto.
+    const datos = {
+      medioPago,
+      numeroOperacion: numeroOperacion.trim() || null,
+      deudaEsperada: prestamoSeleccionado.montoCancelacion ?? null,
+    };
 
     setError('');
     setMensajeExito('');
@@ -171,7 +195,22 @@ Sucursal de cobro: ${usuario?.sucursalNombre || 'Agencia actual'}`)) {
       setNumeroOperacion('');
       setModoPago('cuota');
     } catch (err) {
-      setError(err.message || 'No fue posible registrar el pago');
+      // Con un corte de red no se sabe si el cobro llegó: se recargan los datos antes de permitir otro intento.
+      // Si la deuda cambió, el backend también lo rechaza; en ambos casos el cajero ve el estado real.
+      const sinRespuesta = err instanceof TypeError;
+      try {
+        const [prestamoActual, pagosActuales] = await Promise.all([
+          api.prestamo.obtener(prestamoSeleccionado.id),
+          api.pago.listarPorPrestamo(prestamoSeleccionado.id),
+        ]);
+        setPrestamoSeleccionado(prestamoActual);
+        setPagos(pagosActuales || []);
+      } catch {
+        // Se mantiene el mensaje original; el cajero debe reabrir el préstamo
+      }
+      setError(sinRespuesta
+        ? 'No se pudo confirmar el cobro por un problema de conexión. Revise el historial de pagos antes de volver a cobrar.'
+        : (err.message || 'No fue posible registrar el pago'));
       setProcesandoPago(false);
       return;
     }
@@ -229,7 +268,7 @@ Sucursal de cobro: ${usuario?.sucursalNombre || 'Agencia actual'}`)) {
 
   // Fecha actual para verificar cuotas vencidas
   // Fecha local (YYYY-MM-DD): toISOString() usa UTC y en Perú adelanta el día después de las 19:00
-  const hoyStr = new Date().toLocaleDateString('en-CA');
+  const hoyStr = hoyLima();
 
   return (
     <div className="max-w-5xl mx-auto px-6 py-8">
