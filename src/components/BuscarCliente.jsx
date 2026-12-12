@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { api } from '../api';
+import { hoyLima, fechaHaceAnios } from '../fechas';
 
 export default function BuscarCliente({ onIniciarPrestamo, onVerPrestamo }) {
   const [tipoDocumento, setTipoDocumento] = useState('DNI');
@@ -26,17 +27,10 @@ export default function BuscarCliente({ onIniciarPrestamo, onVerPrestamo }) {
   const EDAD_MINIMA = 18;
   const EDAD_MAXIMA = 80;
 
-  const obtenerFechaMaxima18 = () => {
-    const d = new Date();
-    d.setFullYear(d.getFullYear() - EDAD_MINIMA);
-    return d.toISOString().split('T')[0];
-  };
+  // Fechas en hora de Lima: toISOString() (UTC) adelanta un día después de las 19:00
+  const obtenerFechaMaxima18 = () => fechaHaceAnios(EDAD_MINIMA);
 
-  const obtenerFechaMinima80 = () => {
-    const d = new Date();
-    d.setFullYear(d.getFullYear() - EDAD_MAXIMA);
-    return d.toISOString().split('T')[0];
-  };
+  const obtenerFechaMinima80 = () => fechaHaceAnios(EDAD_MAXIMA);
 
   const handleTipoDocumentoChange = (tipo) => {
     setTipoDocumento(tipo);
@@ -269,7 +263,7 @@ export default function BuscarCliente({ onIniciarPrestamo, onVerPrestamo }) {
                 value={fechaNacimiento}
                 onChange={handleFechaNacChange}
                 min={!esJuridica ? obtenerFechaMinima80() : undefined}
-                max={!esJuridica ? obtenerFechaMaxima18() : new Date().toISOString().split('T')[0]}
+                max={!esJuridica ? obtenerFechaMaxima18() : hoyLima()}
                 className="h-10 px-3 text-xs rounded-lg border border-[#E3D3C2] bg-white text-[#2A2220] focus:outline-none focus:border-[#9C4A2B]"
               />
               {!esJuridica && edadCliente !== null && (
@@ -376,7 +370,8 @@ export default function BuscarCliente({ onIniciarPrestamo, onVerPrestamo }) {
                 onClick={() => onIniciarPrestamo(
                   resultado.dni,
                   resultado.nombreCompleto,
-                  esJuridica ? (fechaNacimiento || '2015-01-01') : fechaNacimiento,
+                  // Sin fecha de constitución se deja vacía: el formulario la exige, nunca se inventa una
+                  fechaNacimiento || '',
                   esJuridica ? {
                     representanteLegal: resultado.representanteNombre,
                     dniRepresentante: resultado.representanteDocumento,

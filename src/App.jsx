@@ -121,6 +121,9 @@ export default function App() {
   const handleLogout = async () => {
     try {
       await api.auth.logout();
+    } catch (err) {
+      // La UI se cierra igual; la sesión del servidor vence sola. Se registra para no ocultar el fallo.
+      console.warn('No se pudo cerrar la sesión en el servidor:', err);
     } finally {
       sessionStorage.removeItem('pagaopiu_vista');
       sessionStorage.removeItem('pagaopiu_prestamo_id');

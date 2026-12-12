@@ -221,6 +221,10 @@ body {
   justify-content: center;
 }
 
+.solo-impresion {
+  display: none;
+}
+
 @media print {
   @page {
     size: A4 portrait;
@@ -239,6 +243,11 @@ body {
   body.imprimiendo-contrato button,
   body.imprimiendo-contrato .no-print {
     display: none !important;
+  }
+
+  /* Copia del contrato para "Reimprimir" en el paso 3: oculta en pantalla, visible al imprimir */
+  body.imprimiendo-contrato .solo-impresion {
+    display: block !important;
   }
 
   .printable-contract, .printable-comprobante,
